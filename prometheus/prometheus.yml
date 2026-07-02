@@ -1,0 +1,40 @@
+global:
+  scrape_interval: 15s
+  external_labels:
+    monitor: central-observability
+
+scrape_configs:
+  # Prometheus 自身
+  - job_name: prometheus
+    static_configs:
+      - targets: ['localhost:9090']
+
+  # ── 全仓容器指标 (cAdvisor: 覆盖所有项目所有容器 CPU/内存/网络/磁盘) ──
+  - job_name: cadvisor
+    static_configs:
+      - targets: ['cadvisor:8080']
+
+  # ── 主机指标 ──
+  - job_name: node-exporter
+    static_configs:
+      - targets: ['node-exporter:9100']
+
+  # ── selene (CryptoWatch) ──────────────────────────────────────────
+  # 按容器名抓 (helios-net 上唯一; 通用别名如 gateway 会跨项目冲突)。
+  # 未接入 shared/metrics.py 的服务会显示 down, 属正常, 接入后自动变 up。
+  - job_name: selene
+    metrics_path: /metrics
+    static_configs:
+      - targets:
+          - 'selene-gateway-1:5000'
+          - 'selene-signal-service-1:8002'
+          - 'selene-portfolio-service-1:8003'
+          - 'selene-risk-service-1:8004'
+          - 'selene-execution-service-1:8005'
+          - 'selene-notification-service-1:8006'
+          - 'selene-monitoring-service-1:8021'
+    relabel_configs:
+      - source_labels: [__address__]
+        regex: 'selene-([a-z-]+)-1:.*'
+        target_label: service
+        replacement: '${1}'

@@ -1,0 +1,84 @@
+# 自托管中心监控栈 (self-hosted, 无需任何云凭证)
+# Prometheus 抓各项目服务的 /metrics, Grafana 可视化。
+# 跑在共享的 helios-net 上, 以便按容器名抓到 selene 等项目。
+# 启动: docker compose up -d   访问: Grafana http://localhost:3000  Prometheus http://localhost:9090
+
+services:
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    container_name: obsv-prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.retention.time=30d'
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    ports: ['9090:9090']
+    networks: [obsv, helios-net]
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options: {max-size: "50m", max-file: "5"}
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    container_name: obsv-grafana
+    environment:
+      - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER:-admin}
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-admin}
+      - GF_USERS_ALLOW_SIGN_UP=false
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana_data:/var/lib/grafana
+    ports: ['3000:3000']
+    depends_on: [prometheus]
+    networks: [obsv]
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options: {max-size: "50m", max-file: "5"}
+
+  # ── 全仓容器指标 (无需各项目改代码, 覆盖所有项目所有容器) ──
+  cadvisor:
+    image: zcube/cadvisor:latest   # gcr.io 不可达; zcube 是 Docker Hub 上支持 cgroup v2 的新版
+    container_name: obsv-cadvisor
+    # 本机 docker 用 containerd snapshotter (overlayfs 驱动, 无 image/*/layerdb), cadvisor 的 docker
+    # 处理器解析不了读写层 ID, 会丢弃所有容器只剩 root cgroup. 改走 containerd 处理器直读 (docker 的
+    # 容器都在 containerd 的 moby 命名空间下), 即可拿到每容器 CPU/内存/网络/pids + image/compose 标签.
+    command:
+      - '--housekeeping_interval=15s'
+      - '--containerd=/run/containerd/containerd.sock'
+      - '--containerd-namespace=moby'
+      - '--docker_only=true'
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /sys/fs/cgroup:/sys/fs/cgroup:ro   # cgroup v2: 必须显式挂载, 否则只上报 root cgroup (无 per-container)
+      - /data/docker/:/var/lib/docker:ro    # 本机 docker root 是 /data/docker (非 /var/lib/docker), 供容器名/镜像解析
+      - /dev/disk/:/dev/disk:ro
+    devices: ['/dev/kmsg']
+    privileged: true
+    networks: [obsv]
+    restart: unless-stopped
+
+  # ── 主机指标 (CPU/内存/磁盘/网络) ──
+  node-exporter:
+    image: prom/node-exporter:v1.8.2
+    container_name: obsv-node-exporter
+    command: ['--path.rootfs=/host']
+    pid: host
+    volumes:
+      - /:/host:ro,rslave
+    networks: [obsv]
+    restart: unless-stopped
+
+networks:
+  obsv:
+    driver: bridge
+  helios-net:
+    external: true
+
+volumes:
+  prometheus_data:
+  grafana_data:

@@ -1,0 +1,18 @@
+# 密钥 / 环境变量真值（compose 里用 ${...} 引用，真值只放这里，绝不提交）
+.env
+.env.*
+!.env.example
+
+# 运行时数据卷 / 本地状态（docker 命名卷已在卷里，这里防误建同名目录被提交）
+prometheus_data/
+grafana_data/
+*_data/
+.runtime/
+
+# Grafana 运行时产物
+grafana/data/
+grafana.db
+
+# 杂项
+*.log
+.DS_Store
